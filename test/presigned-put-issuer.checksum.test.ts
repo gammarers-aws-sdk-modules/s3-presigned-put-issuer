@@ -1,6 +1,6 @@
 import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { PresignedPutIssuer } from '../src';
+import { S3PresignedPutIssuer } from '../src';
 
 const accessKeyId = 'AKIAIOSFODNN7EXAMPLE';
 const secretAccessKey = 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY';
@@ -28,7 +28,7 @@ const signedHeaderNames = (url: string): string[] => {
 
 describe('presigned PUT checksum parameters', () => {
   test('omits empty-payload checksum parameters and signs metadata and content-disposition', async () => {
-    const issuer = new PresignedPutIssuer({
+    const issuer = new S3PresignedPutIssuer({
       s3ClientConfig: {
         ...signerConfig,
         requestChecksumCalculation: 'WHEN_SUPPORTED',

@@ -2,7 +2,7 @@ import { AssumeRoleCommand, STSClient } from '@aws-sdk/client-sts';
 import { mockClient } from 'aws-sdk-client-mock';
 import 'aws-sdk-client-mock-jest';
 import {
-  PresignedPutIssuer,
+  S3PresignedPutIssuer,
   type PresignedPutIssuerOptions,
   PresignedPutIssuerCredentialError,
   PresignedPutIssuerRoleSessionNameError,
@@ -28,13 +28,13 @@ const issueInput = {
 
 const issuer = (
   options: Pick<PresignedPutIssuerOptions, 'maxSessionSeconds' | 'roleSessionNamePrefix' | 'stsClientConfig'> = {},
-): PresignedPutIssuer => new PresignedPutIssuer({
+): S3PresignedPutIssuer => new S3PresignedPutIssuer({
   signerRoleArn: roleArn,
   s3ClientConfig,
   ...options,
 });
 
-const stsClientOf = (target: PresignedPutIssuer): STSClient => {
+const stsClientOf = (target: S3PresignedPutIssuer): STSClient => {
   const signing = (target as unknown as {
     signing: { kind: 'role'; stsClient: STSClient };
   }).signing;

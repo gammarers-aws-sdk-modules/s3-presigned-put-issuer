@@ -88,7 +88,7 @@ interface RoleSigning {
  * With `signerRoleArn`, one STS client assumes that role on each call, and a new S3 client signs with the temporary credentials.
  * Request checksum calculation stays `WHEN_REQUIRED`.
  */
-export class PresignedPutIssuer {
+export class S3PresignedPutIssuer {
   private readonly signing: ClientSigning | RoleSigning;
   private readonly maxSessionSeconds: number;
   private readonly roleSessionNamePrefix: string;

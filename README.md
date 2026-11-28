@@ -49,9 +49,9 @@ pnpm add s3-presigned-put-issuer
 ### Sign a PUT
 
 ```typescript
-import { PresignedPutIssuer } from 's3-presigned-put-issuer';
+import { S3PresignedPutIssuer } from 's3-presigned-put-issuer';
 
-const issuer = new PresignedPutIssuer();
+const issuer = new S3PresignedPutIssuer();
 
 const issued = await issuer.issue({
   bucket: 'example-bucket',
@@ -86,7 +86,7 @@ await fetch(issued.url, {
 ### Signer role
 
 ```typescript
-const issuer = new PresignedPutIssuer({
+const issuer = new S3PresignedPutIssuer({
   signerRoleArn: 'arn:aws:iam::123456789012:role/UploadSigner',
 });
 ```
@@ -95,7 +95,7 @@ The SDK default credential chain in `stsClientConfig` calls `AssumeRole`. Signin
 
 ## Options
 
-### `PresignedPutIssuer`
+### `S3PresignedPutIssuer`
 
 | Name | Type | Required | Description |
 | --- | --- | --- | --- |

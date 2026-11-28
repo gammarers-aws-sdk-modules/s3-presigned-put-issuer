@@ -8,7 +8,7 @@ export {
 } from './core/errors';
 
 export {
-  PresignedPutIssuer,
+  S3PresignedPutIssuer,
   type IssuePutInput,
   type IssuedPut,
   type PresignedPutIssuerOptions,

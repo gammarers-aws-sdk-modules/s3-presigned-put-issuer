@@ -1,6 +1,6 @@
 import { S3Client } from '@aws-sdk/client-s3';
 import {
-  PresignedPutIssuer,
+  S3PresignedPutIssuer,
   PresignedPutIssuerMetadataValueError,
   PresignedPutIssuerSessionDurationError,
 } from '../src';
@@ -16,7 +16,7 @@ const signerConfig = {
   },
 };
 
-const signerClient = (issuer: PresignedPutIssuer): S3Client => {
+const signerClient = (issuer: S3PresignedPutIssuer): S3Client => {
   // The checksum mode lives on the signer client. This SDK build does not copy it into the URL.
   const signing = (issuer as unknown as {
     signing: { kind: 'client'; client: S3Client };
@@ -29,13 +29,13 @@ const signedHeaderNames = (url: string): string[] => {
   return signed === null ? [] : signed.split(';');
 };
 
-describe('PresignedPutIssuer', () => {
+describe('S3PresignedPutIssuer', () => {
   test('constructs without options', () => {
-    expect(() => new PresignedPutIssuer()).not.toThrow();
+    expect(() => new S3PresignedPutIssuer()).not.toThrow();
   });
 
   test('signs a PUT and returns the locked headers', async () => {
-    const issuer = new PresignedPutIssuer({ s3ClientConfig: signerConfig });
+    const issuer = new S3PresignedPutIssuer({ s3ClientConfig: signerConfig });
     const issued = await issuer.issue({
       bucket: 'example-bucket',
       key: 'folder/file.txt',
@@ -63,7 +63,7 @@ describe('PresignedPutIssuer', () => {
   });
 
   test('omits optional headers that were not requested', async () => {
-    const issuer = new PresignedPutIssuer({ s3ClientConfig: signerConfig });
+    const issuer = new S3PresignedPutIssuer({ s3ClientConfig: signerConfig });
     const issued = await issuer.issue({
       bucket: 'example-bucket',
       key: 'file.txt',
@@ -76,7 +76,7 @@ describe('PresignedPutIssuer', () => {
   });
 
   test('keeps request checksum calculation at WHEN_REQUIRED', async () => {
-    const issuer = new PresignedPutIssuer({
+    const issuer = new S3PresignedPutIssuer({
       s3ClientConfig: {
         ...signerConfig,
         requestChecksumCalculation: 'WHEN_SUPPORTED',
@@ -89,7 +89,7 @@ describe('PresignedPutIssuer', () => {
   });
 
   test('reuses the signer client', async () => {
-    const issuer = new PresignedPutIssuer({ s3ClientConfig: signerConfig });
+    const issuer = new S3PresignedPutIssuer({ s3ClientConfig: signerConfig });
     const client = signerClient(issuer);
 
     await issuer.issue({
@@ -103,7 +103,7 @@ describe('PresignedPutIssuer', () => {
 
   test('rounds expiresAt down to the credential expiration', async () => {
     const expiration = new Date(Date.now() + 30_000);
-    const issuer = new PresignedPutIssuer({
+    const issuer = new S3PresignedPutIssuer({
       s3ClientConfig: {
         region: 'us-east-1',
         credentials: {
@@ -126,7 +126,7 @@ describe('PresignedPutIssuer', () => {
   test('uses the URL lifetime when credentials expire later', async () => {
     const expiration = new Date(Date.now() + 7_200_000);
     const before = Date.now();
-    const issuer = new PresignedPutIssuer({
+    const issuer = new S3PresignedPutIssuer({
       s3ClientConfig: {
         region: 'us-east-1',
         credentials: {
@@ -149,13 +149,13 @@ describe('PresignedPutIssuer', () => {
   });
 
   test('rejects maxSessionSeconds below 900', () => {
-    expect(() => new PresignedPutIssuer({ maxSessionSeconds: 899 })).toThrow(
+    expect(() => new S3PresignedPutIssuer({ maxSessionSeconds: 899 })).toThrow(
       PresignedPutIssuerSessionDurationError,
     );
   });
 
   test('rejects expiresInSeconds above the session max', async () => {
-    const issuer = new PresignedPutIssuer({
+    const issuer = new S3PresignedPutIssuer({
       maxSessionSeconds: 900,
       s3ClientConfig: signerConfig,
     });
@@ -168,7 +168,7 @@ describe('PresignedPutIssuer', () => {
   });
 
   test('rejects a metadata value that is not printable ASCII', async () => {
-    const issuer = new PresignedPutIssuer({ s3ClientConfig: signerConfig });
+    const issuer = new S3PresignedPutIssuer({ s3ClientConfig: signerConfig });
 
     await expect(issuer.issue({
       bucket: 'example-bucket',
