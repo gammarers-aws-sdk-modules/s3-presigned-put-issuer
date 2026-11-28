@@ -18,7 +18,10 @@ const signerConfig = {
 
 const signerClient = (issuer: PresignedPutIssuer): S3Client => {
   // The checksum mode lives on the signer client. This SDK build does not copy it into the URL.
-  return (issuer as unknown as { s3Client: S3Client }).s3Client;
+  const signing = (issuer as unknown as {
+    signing: { kind: 'client'; client: S3Client };
+  }).signing;
+  return signing.client;
 };
 
 const signedHeaderNames = (url: string): string[] => {

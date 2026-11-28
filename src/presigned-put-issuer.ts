@@ -3,9 +3,18 @@ import {
   S3Client,
   type S3ClientConfig,
 } from '@aws-sdk/client-s3';
-import type { STSClientConfig } from '@aws-sdk/client-sts';
+import {
+  STSClient,
+  type STSClientConfig,
+} from '@aws-sdk/client-sts';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { assumeSignerRole } from './core/assume-role';
 import { normalizeMetadata } from './core/metadata';
+import {
+  assertRoleSessionNamePrefix,
+  DEFAULT_ROLE_SESSION_NAME_PREFIX,
+  roleSessionName,
+} from './core/role-session-name';
 import {
   assertMaxSessionSeconds,
   DEFAULT_MAX_SESSION_SECONDS,
@@ -56,23 +65,42 @@ export interface IssuedPut {
   readonly expiresAt: Date;
 }
 
+interface ClientSigning {
+  readonly kind: 'client';
+  readonly client: S3Client;
+}
+
+interface RoleSigning {
+  readonly kind: 'role';
+  readonly roleArn: string;
+  readonly stsClient: STSClient;
+  readonly s3ClientConfig?: S3ClientConfig;
+}
+
 /**
  * Issues one presigned S3 PUT URL.
  *
- * The signer client is created once. Its request checksum mode stays `WHEN_REQUIRED`.
+ * Without `signerRoleArn`, one S3 client signs every URL.
+ * With `signerRoleArn`, one STS client assumes that role on each call, and a new S3 client signs with the temporary credentials.
+ * Request checksum calculation stays `WHEN_REQUIRED`.
  */
 export class PresignedPutIssuer {
-  private readonly s3Client: S3Client;
+  private readonly signing: ClientSigning | RoleSigning;
   private readonly maxSessionSeconds: number;
+  private readonly roleSessionNamePrefix: string;
 
+  /**
+   * @param options Signer role, session cap, and client settings.
+   * @throws PresignedPutIssuerSessionDurationError `maxSessionSeconds` is below 900 or not an integer.
+   * @throws PresignedPutIssuerRoleSessionNameError `roleSessionNamePrefix` cannot form an STS session name.
+   */
   public constructor(options: PresignedPutIssuerOptions = {}) {
     const maxSessionSeconds = options.maxSessionSeconds ?? DEFAULT_MAX_SESSION_SECONDS;
     assertMaxSessionSeconds(maxSessionSeconds);
     this.maxSessionSeconds = maxSessionSeconds;
-    this.s3Client = new S3Client({
-      ...options.s3ClientConfig,
-      requestChecksumCalculation: REQUEST_CHECKSUM_WHEN_REQUIRED,
-    });
+    this.roleSessionNamePrefix = options.roleSessionNamePrefix ?? DEFAULT_ROLE_SESSION_NAME_PREFIX;
+    assertRoleSessionNamePrefix(this.roleSessionNamePrefix);
+    this.signing = signingFrom(options);
   }
 
   /**
@@ -85,14 +113,16 @@ export class PresignedPutIssuer {
    * @throws PresignedPutIssuerSessionDurationError `expiresInSeconds` is outside the session limits.
    * @throws PresignedPutIssuerMetadataKeyError A metadata key cannot be stored.
    * @throws PresignedPutIssuerMetadataValueError A metadata value is not printable ASCII.
+   * @throws PresignedPutIssuerCredentialError AssumeRole did not return usable credentials.
    */
   public async issue(input: IssuePutInput): Promise<IssuedPut> {
-    sessionDurationSeconds({
+    const durationSeconds = sessionDurationSeconds({
       expiresInSeconds: input.expiresInSeconds,
       maxSessionSeconds: this.maxSessionSeconds,
     });
     const metadata = normalizeMetadata(input.metadata ?? {});
-    const url = await getSignedUrl(this.s3Client, new PutObjectCommand({
+    const signer = await this.signerFor(durationSeconds);
+    const url = await getSignedUrl(signer, new PutObjectCommand({
       Bucket: input.bucket,
       Key: input.key,
       ContentType: input.contentType,
@@ -104,13 +134,36 @@ export class PresignedPutIssuer {
       url,
       method: 'PUT',
       headers: putHeaders(input, metadata),
-      expiresAt: await this.expiresAt(input.expiresInSeconds),
+      expiresAt: await this.expiresAt(signer, input.expiresInSeconds),
     };
   }
 
-  private async expiresAt(expiresInSeconds: number): Promise<Date> {
+  private async signerFor(durationSeconds: number): Promise<S3Client> {
+    if (this.signing.kind === 'client') {
+      return this.signing.client;
+    }
+
+    const credentials = await assumeSignerRole(this.signing.stsClient, {
+      roleArn: this.signing.roleArn,
+      roleSessionName: roleSessionName(this.roleSessionNamePrefix),
+      durationSeconds,
+    });
+
+    return new S3Client({
+      ...this.signing.s3ClientConfig,
+      credentials: {
+        accessKeyId: credentials.accessKeyId,
+        secretAccessKey: credentials.secretAccessKey,
+        sessionToken: credentials.sessionToken,
+        expiration: credentials.expiration,
+      },
+      requestChecksumCalculation: REQUEST_CHECKSUM_WHEN_REQUIRED,
+    });
+  }
+
+  private async expiresAt(signer: S3Client, expiresInSeconds: number): Promise<Date> {
     const urlExpiresAt = new Date(Date.now() + expiresInSeconds * 1000);
-    const credentials = await this.s3Client.config.credentials();
+    const credentials = await signer.config.credentials();
     const expiration = credentials.expiration;
 
     if (expiration !== undefined && expiration.getTime() <= urlExpiresAt.getTime()) {
@@ -120,6 +173,25 @@ export class PresignedPutIssuer {
     return urlExpiresAt;
   }
 }
+
+const signingFrom = (options: PresignedPutIssuerOptions): ClientSigning | RoleSigning => {
+  if (options.signerRoleArn === undefined) {
+    return {
+      kind: 'client',
+      client: new S3Client({
+        ...options.s3ClientConfig,
+        requestChecksumCalculation: REQUEST_CHECKSUM_WHEN_REQUIRED,
+      }),
+    };
+  }
+
+  return {
+    kind: 'role',
+    roleArn: options.signerRoleArn,
+    stsClient: new STSClient(options.stsClientConfig ?? {}),
+    s3ClientConfig: options.s3ClientConfig,
+  };
+};
 
 const presignArguments = (
   contentType: string | undefined,
