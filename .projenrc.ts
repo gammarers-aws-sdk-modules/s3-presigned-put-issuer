@@ -4,6 +4,7 @@ const project = new ProjenTypeScriptProject({
   description: 'Issues an S3 presigned PUT URL with optional signer-role credentials, and keeps empty-payload checksum parameters out of the URL.',
   repositoryUrl: 'https://github.com/gammarers-aws-sdk-modules/s3-presigned-put-issuer.git',
   releaseToNpm: true,
+  npmTrustedPublishing: true,
   deps: [
     '@aws-sdk/client-s3@^3.726.0',
     '@aws-sdk/client-sts@^3.726.0',
