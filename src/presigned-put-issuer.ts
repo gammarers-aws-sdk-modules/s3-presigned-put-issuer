@@ -8,7 +8,11 @@ import {
   type STSClientConfig,
 } from '@aws-sdk/client-sts';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { assumeSignerRole } from './core/assume-role';
+import type { AwsCredentialIdentity } from '@aws-sdk/types';
+import {
+  assumeSignerRole,
+  type SignerCredentials,
+} from './core/assume-role';
 import { normalizeMetadata } from './core/metadata';
 import {
   assertRoleSessionNamePrefix,
@@ -151,19 +155,14 @@ export class PresignedPutIssuer {
 
     return new S3Client({
       ...this.signing.s3ClientConfig,
-      credentials: {
-        accessKeyId: credentials.accessKeyId,
-        secretAccessKey: credentials.secretAccessKey,
-        sessionToken: credentials.sessionToken,
-        expiration: credentials.expiration,
-      },
+      credentials: assumedCredentials(credentials),
       requestChecksumCalculation: REQUEST_CHECKSUM_WHEN_REQUIRED,
     });
   }
 
   private async expiresAt(signer: S3Client, expiresInSeconds: number): Promise<Date> {
     const urlExpiresAt = new Date(Date.now() + expiresInSeconds * 1000);
-    const credentials = await signer.config.credentials();
+    const credentials: AwsCredentialIdentity = await signer.config.credentials();
     const expiration = credentials.expiration;
 
     if (expiration !== undefined && expiration.getTime() <= urlExpiresAt.getTime()) {
@@ -173,6 +172,24 @@ export class PresignedPutIssuer {
     return urlExpiresAt;
   }
 }
+
+// AwsCredentialIdentity.expiration is optional. A missing AssumeRole date must be omitted, not set to undefined.
+const assumedCredentials = (credentials: SignerCredentials): AwsCredentialIdentity => {
+  const identity: AwsCredentialIdentity = {
+    accessKeyId: credentials.accessKeyId,
+    secretAccessKey: credentials.secretAccessKey,
+    sessionToken: credentials.sessionToken,
+  };
+
+  if (credentials.expiration === undefined) {
+    return identity;
+  }
+
+  return {
+    ...identity,
+    expiration: credentials.expiration,
+  };
+};
 
 const signingFrom = (options: PresignedPutIssuerOptions): ClientSigning | RoleSigning => {
   if (options.signerRoleArn === undefined) {

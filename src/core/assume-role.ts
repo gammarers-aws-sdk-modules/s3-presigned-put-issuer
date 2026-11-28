@@ -44,11 +44,20 @@ const requiredCredentials = (credentials: Credentials | undefined): SignerCreden
     throw new PresignedPutIssuerCredentialError('AssumeRole did not return credentials');
   }
 
-  return {
+  const identity: SignerCredentials = {
     accessKeyId: requiredField(credentials.AccessKeyId, 'AccessKeyId'),
     secretAccessKey: requiredField(credentials.SecretAccessKey, 'SecretAccessKey'),
     sessionToken: requiredField(credentials.SessionToken, 'SessionToken'),
-    expiration: credentials.Expiration,
+  };
+  const expiration = credentials.Expiration;
+
+  if (expiration === undefined) {
+    return identity;
+  }
+
+  return {
+    ...identity,
+    expiration,
   };
 };
 
