@@ -1,0 +1,177 @@
+import { S3Client } from '@aws-sdk/client-s3';
+import {
+  PresignedPutIssuer,
+  PresignedPutIssuerMetadataValueError,
+  PresignedPutIssuerSessionDurationError,
+} from '../src';
+
+const accessKeyId = 'AKIAIOSFODNN7EXAMPLE';
+const secretAccessKey = 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY';
+
+const signerConfig = {
+  region: 'us-east-1',
+  credentials: {
+    accessKeyId,
+    secretAccessKey,
+  },
+};
+
+const signerClient = (issuer: PresignedPutIssuer): S3Client => {
+  // The checksum mode lives on the signer client. This SDK build does not copy it into the URL.
+  return (issuer as unknown as { s3Client: S3Client }).s3Client;
+};
+
+const signedHeaderNames = (url: string): string[] => {
+  const signed = new URL(url).searchParams.get('X-Amz-SignedHeaders');
+  return signed === null ? [] : signed.split(';');
+};
+
+describe('PresignedPutIssuer', () => {
+  test('constructs without options', () => {
+    expect(() => new PresignedPutIssuer()).not.toThrow();
+  });
+
+  test('signs a PUT and returns the locked headers', async () => {
+    const issuer = new PresignedPutIssuer({ s3ClientConfig: signerConfig });
+    const issued = await issuer.issue({
+      bucket: 'example-bucket',
+      key: 'folder/file.txt',
+      expiresInSeconds: 100,
+      contentType: 'text/plain',
+      contentDisposition: 'attachment; filename="a.txt"',
+      metadata: { File: 'ok' },
+    });
+
+    const params = new URL(issued.url).searchParams;
+
+    expect(issued.method).toBe('PUT');
+    expect(new URL(issued.url).pathname).toBe('/folder/file.txt');
+    expect(params.get('X-Amz-Expires')).toBe('100');
+    expect(params.get('x-amz-meta-file')).toBe('ok');
+    expect(signedHeaderNames(issued.url)).toEqual(expect.arrayContaining([
+      'content-type',
+      'content-disposition',
+    ]));
+    expect(issued.headers).toEqual({
+      'Content-Type': 'text/plain',
+      'Content-Disposition': 'attachment; filename="a.txt"',
+      'x-amz-meta-file': 'ok',
+    });
+  });
+
+  test('omits optional headers that were not requested', async () => {
+    const issuer = new PresignedPutIssuer({ s3ClientConfig: signerConfig });
+    const issued = await issuer.issue({
+      bucket: 'example-bucket',
+      key: 'file.txt',
+      expiresInSeconds: 100,
+    });
+
+    expect(issued.headers).toEqual({});
+    expect(signedHeaderNames(issued.url)).not.toContain('content-type');
+    expect(signedHeaderNames(issued.url)).not.toContain('content-disposition');
+  });
+
+  test('keeps request checksum calculation at WHEN_REQUIRED', async () => {
+    const issuer = new PresignedPutIssuer({
+      s3ClientConfig: {
+        ...signerConfig,
+        requestChecksumCalculation: 'WHEN_SUPPORTED',
+      },
+    });
+    const calculation = signerClient(issuer).config.requestChecksumCalculation;
+    const resolved = typeof calculation === 'function' ? await calculation() : calculation;
+
+    expect(resolved).toBe('WHEN_REQUIRED');
+  });
+
+  test('reuses the signer client', async () => {
+    const issuer = new PresignedPutIssuer({ s3ClientConfig: signerConfig });
+    const client = signerClient(issuer);
+
+    await issuer.issue({
+      bucket: 'example-bucket',
+      key: 'file.txt',
+      expiresInSeconds: 100,
+    });
+
+    expect(signerClient(issuer)).toBe(client);
+  });
+
+  test('rounds expiresAt down to the credential expiration', async () => {
+    const expiration = new Date(Date.now() + 30_000);
+    const issuer = new PresignedPutIssuer({
+      s3ClientConfig: {
+        region: 'us-east-1',
+        credentials: {
+          accessKeyId,
+          secretAccessKey,
+          expiration,
+        },
+      },
+    });
+    const issued = await issuer.issue({
+      bucket: 'example-bucket',
+      key: 'file.txt',
+      expiresInSeconds: 3600,
+    });
+
+    expect(new URL(issued.url).searchParams.get('X-Amz-Expires')).toBe('3600');
+    expect(issued.expiresAt.getTime()).toBe(expiration.getTime());
+  });
+
+  test('uses the URL lifetime when credentials expire later', async () => {
+    const expiration = new Date(Date.now() + 7_200_000);
+    const before = Date.now();
+    const issuer = new PresignedPutIssuer({
+      s3ClientConfig: {
+        region: 'us-east-1',
+        credentials: {
+          accessKeyId,
+          secretAccessKey,
+          expiration,
+        },
+      },
+    });
+    const issued = await issuer.issue({
+      bucket: 'example-bucket',
+      key: 'file.txt',
+      expiresInSeconds: 100,
+    });
+    const after = Date.now();
+
+    expect(issued.expiresAt.getTime()).toBeGreaterThanOrEqual(before + 100_000);
+    expect(issued.expiresAt.getTime()).toBeLessThanOrEqual(after + 100_000);
+    expect(issued.expiresAt.getTime()).toBeLessThan(expiration.getTime());
+  });
+
+  test('rejects maxSessionSeconds below 900', () => {
+    expect(() => new PresignedPutIssuer({ maxSessionSeconds: 899 })).toThrow(
+      PresignedPutIssuerSessionDurationError,
+    );
+  });
+
+  test('rejects expiresInSeconds above the session max', async () => {
+    const issuer = new PresignedPutIssuer({
+      maxSessionSeconds: 900,
+      s3ClientConfig: signerConfig,
+    });
+
+    await expect(issuer.issue({
+      bucket: 'example-bucket',
+      key: 'file.txt',
+      expiresInSeconds: 901,
+    })).rejects.toBeInstanceOf(PresignedPutIssuerSessionDurationError);
+  });
+
+  test('rejects a metadata value that is not printable ASCII', async () => {
+    const issuer = new PresignedPutIssuer({ s3ClientConfig: signerConfig });
+
+    await expect(issuer.issue({
+      bucket: 'example-bucket',
+      key: 'file.txt',
+      expiresInSeconds: 100,
+      metadata: { name: 'あ' },
+    })).rejects.toBeInstanceOf(PresignedPutIssuerMetadataValueError);
+  });
+});

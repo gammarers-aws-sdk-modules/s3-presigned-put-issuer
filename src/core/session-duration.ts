@@ -6,7 +6,7 @@ export const SESSION_FLOOR_SECONDS = 900;
 /** Default role-chain session cap. A non-chained role can raise it. */
 export const DEFAULT_MAX_SESSION_SECONDS = 3600;
 
-const assertMaxSessionSeconds = (maxSessionSeconds: number): void => {
+export const assertMaxSessionSeconds = (maxSessionSeconds: number): void => {
   if (Number.isInteger(maxSessionSeconds) && maxSessionSeconds >= SESSION_FLOOR_SECONDS) {
     return;
   }

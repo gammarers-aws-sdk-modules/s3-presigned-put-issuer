@@ -1,5 +1,4 @@
 import {
-  Hello,
   PresignedPutIssuerCredentialError,
   PresignedPutIssuerError,
   PresignedPutIssuerMetadataKeyError,
@@ -24,11 +23,5 @@ describe('PresignedPutIssuerError', () => {
     expect(error).toBeInstanceOf(Error);
     expect(error.name).toBe(expectedName);
     expect(error.message).toBe(message);
-  });
-});
-
-describe('Hello', () => {
-  test('says hello', () => {
-    expect(new Hello().sayHello()).toBe('hello, world!');
   });
 });

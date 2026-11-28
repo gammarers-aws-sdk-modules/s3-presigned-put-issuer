@@ -1,9 +1,3 @@
-export class Hello {
-  public sayHello() {
-    return 'hello, world!';
-  }
-}
-
 export {
   PresignedPutIssuerCredentialError,
   PresignedPutIssuerError,
@@ -12,3 +6,10 @@ export {
   PresignedPutIssuerRoleSessionNameError,
   PresignedPutIssuerSessionDurationError,
 } from './core/errors';
+
+export {
+  PresignedPutIssuer,
+  type IssuePutInput,
+  type IssuedPut,
+  type PresignedPutIssuerOptions,
+} from './presigned-put-issuer';
