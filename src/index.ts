@@ -3,3 +3,12 @@ export class Hello {
     return 'hello, world!';
   }
 }
+
+export {
+  PresignedPutIssuerCredentialError,
+  PresignedPutIssuerError,
+  PresignedPutIssuerMetadataKeyError,
+  PresignedPutIssuerMetadataValueError,
+  PresignedPutIssuerRoleSessionNameError,
+  PresignedPutIssuerSessionDurationError,
+} from './core/errors';
