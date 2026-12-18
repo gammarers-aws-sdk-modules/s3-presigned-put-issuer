@@ -75,6 +75,35 @@ describe('S3PresignedPutIssuer', () => {
     expect(signedHeaderNames(issued.url)).not.toContain('content-type');
     expect(signedHeaderNames(issued.url)).not.toContain('content-disposition');
     expect(signedHeaderNames(issued.url)).not.toContain('content-length');
+    expect(signedHeaderNames(issued.url)).not.toContain('if-none-match');
+  });
+
+  test('signs If-None-Match when overwrite is prevented', async () => {
+    const issuer = new S3PresignedPutIssuer({ s3ClientConfig: signerConfig });
+    const issued = await issuer.issue({
+      bucket: 'example-bucket',
+      key: 'file.txt',
+      expiresInSeconds: 100,
+      preventOverwrite: true,
+    });
+
+    expect(signedHeaderNames(issued.url)).toContain('if-none-match');
+    expect(issued.headers).toEqual({
+      'If-None-Match': '*',
+    });
+  });
+
+  test('omits If-None-Match when preventOverwrite is false', async () => {
+    const issuer = new S3PresignedPutIssuer({ s3ClientConfig: signerConfig });
+    const issued = await issuer.issue({
+      bucket: 'example-bucket',
+      key: 'file.txt',
+      expiresInSeconds: 100,
+      preventOverwrite: false,
+    });
+
+    expect(issued.headers).toEqual({});
+    expect(signedHeaderNames(issued.url)).not.toContain('if-none-match');
   });
 
   test('signs Content-Length and returns the same value', async () => {

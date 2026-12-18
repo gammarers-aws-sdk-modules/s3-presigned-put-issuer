@@ -29,6 +29,9 @@ import {
 // Browsers do not send the empty-payload CRC32 that WHEN_SUPPORTED adds to a presigned PUT.
 const REQUEST_CHECKSUM_WHEN_REQUIRED = 'WHEN_REQUIRED' as const;
 
+// S3 PutObject accepts only '*' for If-None-Match create-if-absent.
+const IF_NONE_MATCH_CREATE = '*';
+
 export interface PresignedPutIssuerOptions {
   /**
    * Role that should sign the URL.
@@ -59,6 +62,8 @@ export interface IssuePutInput {
   readonly contentType?: string;
   /** Object size in bytes. Locked into the signature as `Content-Length`. A non-negative safe integer. */
   readonly contentLength?: number;
+  /** When true, signs `If-None-Match: *`. An existing key then fails with 412. */
+  readonly preventOverwrite?: boolean;
   /** `x-amz-meta-*` values. Printable ASCII only. */
   readonly metadata?: Record<string, string>;
 }
@@ -139,6 +144,7 @@ export class S3PresignedPutIssuer {
       ContentType: input.contentType,
       ContentDisposition: input.contentDisposition,
       ContentLength: input.contentLength,
+      IfNoneMatch: input.preventOverwrite === true ? IF_NONE_MATCH_CREATE : undefined,
       Metadata: Object.keys(metadata).length === 0 ? undefined : metadata,
     }), presignArguments(input.contentType, input.expiresInSeconds));
 
@@ -249,6 +255,10 @@ const putHeaders = (
 
   if (input.contentDisposition !== undefined) {
     headers['Content-Disposition'] = input.contentDisposition;
+  }
+
+  if (input.preventOverwrite === true) {
+    headers['If-None-Match'] = IF_NONE_MATCH_CREATE;
   }
 
   for (const [key, value] of Object.entries(metadata)) {
