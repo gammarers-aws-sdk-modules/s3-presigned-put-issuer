@@ -1,4 +1,5 @@
 import {
+  PresignedPutIssuerContentLengthError,
   PresignedPutIssuerCredentialError,
   PresignedPutIssuerError,
   PresignedPutIssuerMetadataKeyError,
@@ -9,6 +10,7 @@ import {
 
 describe('PresignedPutIssuerError', () => {
   test.each([
+    ['PresignedPutIssuerContentLengthError', PresignedPutIssuerContentLengthError],
     ['PresignedPutIssuerCredentialError', PresignedPutIssuerCredentialError],
     ['PresignedPutIssuerMetadataKeyError', PresignedPutIssuerMetadataKeyError],
     ['PresignedPutIssuerMetadataValueError', PresignedPutIssuerMetadataValueError],

@@ -1,6 +1,7 @@
 import { S3Client } from '@aws-sdk/client-s3';
 import {
   S3PresignedPutIssuer,
+  PresignedPutIssuerContentLengthError,
   PresignedPutIssuerMetadataValueError,
   PresignedPutIssuerSessionDurationError,
 } from '../src';
@@ -73,6 +74,37 @@ describe('S3PresignedPutIssuer', () => {
     expect(issued.headers).toEqual({});
     expect(signedHeaderNames(issued.url)).not.toContain('content-type');
     expect(signedHeaderNames(issued.url)).not.toContain('content-disposition');
+    expect(signedHeaderNames(issued.url)).not.toContain('content-length');
+  });
+
+  test('signs Content-Length and returns the same value', async () => {
+    const issuer = new S3PresignedPutIssuer({ s3ClientConfig: signerConfig });
+    const issued = await issuer.issue({
+      bucket: 'example-bucket',
+      key: 'file.txt',
+      expiresInSeconds: 100,
+      contentLength: 12,
+    });
+
+    expect(signedHeaderNames(issued.url)).toContain('content-length');
+    expect(issued.headers).toEqual({
+      'Content-Length': '12',
+    });
+  });
+
+  test('signs a zero Content-Length', async () => {
+    const issuer = new S3PresignedPutIssuer({ s3ClientConfig: signerConfig });
+    const issued = await issuer.issue({
+      bucket: 'example-bucket',
+      key: 'file.txt',
+      expiresInSeconds: 100,
+      contentLength: 0,
+    });
+
+    expect(signedHeaderNames(issued.url)).toContain('content-length');
+    expect(issued.headers).toEqual({
+      'Content-Length': '0',
+    });
   });
 
   test('keeps request checksum calculation at WHEN_REQUIRED', async () => {
@@ -165,6 +197,17 @@ describe('S3PresignedPutIssuer', () => {
       key: 'file.txt',
       expiresInSeconds: 901,
     })).rejects.toBeInstanceOf(PresignedPutIssuerSessionDurationError);
+  });
+
+  test('rejects a contentLength that is not a non-negative safe integer', async () => {
+    const issuer = new S3PresignedPutIssuer({ s3ClientConfig: signerConfig });
+
+    await expect(issuer.issue({
+      bucket: 'example-bucket',
+      key: 'file.txt',
+      expiresInSeconds: 100,
+      contentLength: -1,
+    })).rejects.toBeInstanceOf(PresignedPutIssuerContentLengthError);
   });
 
   test('rejects a metadata value that is not printable ASCII', async () => {

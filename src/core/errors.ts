@@ -16,6 +16,21 @@ export abstract class PresignedPutIssuerError extends Error {
 }
 
 /**
+ * `contentLength` is not a size that can be signed as `Content-Length`.
+ */
+export class PresignedPutIssuerContentLengthError extends PresignedPutIssuerError {
+  override readonly name: string = 'PresignedPutIssuerContentLengthError';
+
+  /**
+   * @param message Failure description. Must not include credentials or tokens.
+   */
+  constructor(message: string) {
+    super(message);
+    Object.setPrototypeOf(this, PresignedPutIssuerContentLengthError.prototype);
+  }
+}
+
+/**
  * AssumeRole did not return usable credentials.
  */
 export class PresignedPutIssuerCredentialError extends PresignedPutIssuerError {

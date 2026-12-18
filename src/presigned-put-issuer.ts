@@ -13,6 +13,7 @@ import {
   assumeSignerRole,
   type SignerCredentials,
 } from './core/assume-role';
+import { assertContentLength } from './core/content-length';
 import { normalizeMetadata } from './core/metadata';
 import {
   assertRoleSessionNamePrefix,
@@ -56,6 +57,8 @@ export interface IssuePutInput {
   readonly contentDisposition?: string;
   /** Locked into the signature. The client must send the same value. */
   readonly contentType?: string;
+  /** Object size in bytes. Locked into the signature as `Content-Length`. A non-negative safe integer. */
+  readonly contentLength?: number;
   /** `x-amz-meta-*` values. Printable ASCII only. */
   readonly metadata?: Record<string, string>;
 }
@@ -115,6 +118,7 @@ export class S3PresignedPutIssuer {
    * @param input Object location, lifetime, and headers to lock into the signature.
    * @returns The URL, the headers the client must send, and when the URL stops being usable.
    * @throws PresignedPutIssuerSessionDurationError `expiresInSeconds` is outside the session limits.
+   * @throws PresignedPutIssuerContentLengthError `contentLength` is not a non-negative safe integer.
    * @throws PresignedPutIssuerMetadataKeyError A metadata key cannot be stored.
    * @throws PresignedPutIssuerMetadataValueError A metadata value is not printable ASCII.
    * @throws PresignedPutIssuerCredentialError AssumeRole did not return usable credentials.
@@ -124,6 +128,9 @@ export class S3PresignedPutIssuer {
       expiresInSeconds: input.expiresInSeconds,
       maxSessionSeconds: this.maxSessionSeconds,
     });
+    if (input.contentLength !== undefined) {
+      assertContentLength(input.contentLength);
+    }
     const metadata = normalizeMetadata(input.metadata ?? {});
     const signer = await this.signerFor(durationSeconds);
     const url = await getSignedUrl(signer, new PutObjectCommand({
@@ -131,6 +138,7 @@ export class S3PresignedPutIssuer {
       Key: input.key,
       ContentType: input.contentType,
       ContentDisposition: input.contentDisposition,
+      ContentLength: input.contentLength,
       Metadata: Object.keys(metadata).length === 0 ? undefined : metadata,
     }), presignArguments(input.contentType, input.expiresInSeconds));
 
@@ -233,6 +241,10 @@ const putHeaders = (
 
   if (input.contentType !== undefined) {
     headers['Content-Type'] = input.contentType;
+  }
+
+  if (input.contentLength !== undefined) {
+    headers['Content-Length'] = String(input.contentLength);
   }
 
   if (input.contentDisposition !== undefined) {
