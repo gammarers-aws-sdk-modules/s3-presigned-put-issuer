@@ -76,14 +76,17 @@ const issued = await issuer.issue({
   metadata: { file: 'ok' },
 });
 
+const headers = { ...issued.headers };
+delete headers['Content-Length'];
+
 await fetch(issued.url, {
   method: issued.method,
-  headers: issued.headers,
+  headers,
   body: file,
 });
 ```
 
-`issued.headers` then contains `Content-Type`, `Content-Length`, `Content-Disposition`, `If-None-Match`, and `x-amz-meta-file`. The bucket CORS rule must allow `PUT` from the page origin and must allow the request headers `Content-Type`, `Content-Disposition`, `If-None-Match`, and `x-amz-meta-*`. Send those headers with the same values that were signed. `fetch` sets `Content-Length` from `file.size`. A Node client must send the returned `Content-Length`. An existing key then fails with `412`.
+`issued.headers` then contains `Content-Type`, `Content-Length`, `Content-Disposition`, `If-None-Match`, and `x-amz-meta-file`. The bucket CORS rule must allow `PUT` from the page origin and must allow the request headers `Content-Type`, `Content-Disposition`, `If-None-Match`, and `x-amz-meta-*`. Send those headers with the same values that were signed. `fetch` sets `Content-Length` from `file.size`, so the browser example omits that header. A Node client must send the returned `Content-Length`. An existing key then fails with `412`.
 
 ### Signer role
 
