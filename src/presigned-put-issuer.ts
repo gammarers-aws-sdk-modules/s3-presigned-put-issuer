@@ -213,22 +213,16 @@ const signingFrom = (options: PresignedPutIssuerOptions): ClientSigning | RoleSi
 const presignArguments = (
   contentType: string | undefined,
   expiresIn: number,
-): { expiresIn: number; unsignableHeaders?: Set<string> } => {
+): { expiresIn: number; signableHeaders?: Set<string> } => {
   if (contentType === undefined) {
     return { expiresIn };
   }
 
+  // S3RequestPresigner marks content-type unsignable. signableHeaders overrides that so the locked value stays in the signature.
   return {
     expiresIn,
-    unsignableHeaders: signedContentTypeHeaders(),
+    signableHeaders: new Set(['content-type']),
   };
-};
-
-const signedContentTypeHeaders = (): Set<string> => {
-  const unsignableHeaders = new Set<string>();
-  // S3RequestPresigner adds content-type to this set, which drops it from the signature.
-  unsignableHeaders.add = () => unsignableHeaders;
-  return unsignableHeaders;
 };
 
 const putHeaders = (
