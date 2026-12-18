@@ -1,4 +1,5 @@
 import { S3Client } from '@aws-sdk/client-s3';
+import { NodeHttpHandler } from '@smithy/node-http-handler';
 import {
   S3PresignedPutIssuer,
   PresignedPutIssuerContentLengthError,
@@ -134,6 +135,22 @@ describe('S3PresignedPutIssuer', () => {
     expect(issued.headers).toEqual({
       'Content-Length': '0',
     });
+  });
+
+  test('keeps a caller request handler', async () => {
+    const requestHandler = new NodeHttpHandler();
+    const issuer = new S3PresignedPutIssuer({
+      s3ClientConfig: {
+        ...signerConfig,
+        requestHandler,
+      },
+    });
+    const configured: unknown = signerClient(issuer).config.requestHandler;
+    const resolved = typeof configured === 'function'
+      ? await (configured as () => Promise<unknown>)()
+      : configured;
+
+    expect(resolved).toBe(requestHandler);
   });
 
   test('keeps request checksum calculation at WHEN_REQUIRED', async () => {

@@ -9,6 +9,7 @@ import {
 } from '@aws-sdk/client-sts';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import type { AwsCredentialIdentity } from '@aws-sdk/types';
+import { NodeHttpHandler } from '@smithy/node-http-handler';
 import {
   assumeSignerRole,
   type SignerCredentials,
@@ -31,6 +32,10 @@ const REQUEST_CHECKSUM_WHEN_REQUIRED = 'WHEN_REQUIRED' as const;
 
 // S3 PutObject accepts only '*' for If-None-Match create-if-absent.
 const IF_NONE_MATCH_CREATE = '*';
+
+// Bound AssumeRole and any later SDK HTTP so a hung endpoint cannot stall issue() indefinitely.
+const HTTP_CONNECTION_TIMEOUT_MS = 5_000;
+const HTTP_REQUEST_TIMEOUT_MS = 30_000;
 
 export interface PresignedPutIssuerOptions {
   /**
@@ -177,6 +182,7 @@ export class S3PresignedPutIssuer {
       ...this.signing.s3ClientConfig,
       credentials: assumedCredentials(credentials),
       requestChecksumCalculation: REQUEST_CHECKSUM_WHEN_REQUIRED,
+      requestHandler: timedRequestHandler(this.signing.s3ClientConfig?.requestHandler),
     });
   }
 
@@ -219,6 +225,25 @@ const assumedCredentials = (credentials: SignerCredentials): AwsCredentialIdenti
 };
 
 /**
+ * Uses the caller request handler when one was provided.
+ *
+ * @param requestHandler Handler from `s3ClientConfig` or `stsClientConfig`.
+ * @returns The caller handler, or a Node handler with connection and request timeouts.
+ */
+const timedRequestHandler = (
+  requestHandler: S3ClientConfig['requestHandler'],
+): NonNullable<S3ClientConfig['requestHandler']> => {
+  if (requestHandler !== undefined) {
+    return requestHandler;
+  }
+
+  return new NodeHttpHandler({
+    connectionTimeout: HTTP_CONNECTION_TIMEOUT_MS,
+    requestTimeout: HTTP_REQUEST_TIMEOUT_MS,
+  });
+};
+
+/**
  * Builds the client that signs every URL, or the STS client used to assume the signer role.
  *
  * @param options Signer role and client settings.
@@ -231,6 +256,7 @@ const signingFrom = (options: PresignedPutIssuerOptions): ClientSigning | RoleSi
       client: new S3Client({
         ...options.s3ClientConfig,
         requestChecksumCalculation: REQUEST_CHECKSUM_WHEN_REQUIRED,
+        requestHandler: timedRequestHandler(options.s3ClientConfig?.requestHandler),
       }),
     };
   }
@@ -238,7 +264,10 @@ const signingFrom = (options: PresignedPutIssuerOptions): ClientSigning | RoleSi
   return {
     kind: 'role',
     roleArn: options.signerRoleArn,
-    stsClient: new STSClient(options.stsClientConfig ?? {}),
+    stsClient: new STSClient({
+      ...options.stsClientConfig,
+      requestHandler: timedRequestHandler(options.stsClientConfig?.requestHandler),
+    }),
     s3ClientConfig: options.s3ClientConfig,
   };
 };
