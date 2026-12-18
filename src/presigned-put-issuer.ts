@@ -43,7 +43,9 @@ export interface PresignedPutIssuerOptions {
    * The default is 3600 seconds, the role-chain maximum. Raise it when the signer role is assumed directly.
    */
   readonly maxSessionSeconds?: number;
+  /** Client settings for `AssumeRole`, including the caller credentials. Used only when `signerRoleArn` is set. */
   readonly stsClientConfig?: STSClientConfig;
+  /** Region and request handler for the signing client. Its credentials sign the URL only when `signerRoleArn` is omitted. */
   readonly s3ClientConfig?: S3ClientConfig;
   /**
    * Prefix of the STS `RoleSessionName`. The default is `presigned-put`.
@@ -52,7 +54,9 @@ export interface PresignedPutIssuerOptions {
 }
 
 export interface IssuePutInput {
+  /** Bucket name. */
   readonly bucket: string;
+  /** Object key. */
   readonly key: string;
   /** Lifetime of the signed URL, in seconds. Must fit in `maxSessionSeconds`. */
   readonly expiresInSeconds: number;
@@ -69,7 +73,9 @@ export interface IssuePutInput {
 }
 
 export interface IssuedPut {
+  /** Presigned PUT URL. */
   readonly url: string;
+  /** HTTP method. */
   readonly method: 'PUT';
   /** Headers the client must send with the PUT. */
   readonly headers: Record<string, string>;
@@ -187,7 +193,14 @@ export class S3PresignedPutIssuer {
   }
 }
 
-// AwsCredentialIdentity.expiration is optional. A missing AssumeRole date must be omitted, not set to undefined.
+/**
+ * Copies AssumeRole credentials into the S3 client identity.
+ *
+ * `AwsCredentialIdentity.expiration` is optional. A missing AssumeRole date must be omitted, not set to undefined.
+ *
+ * @param credentials Temporary credentials from AssumeRole.
+ * @returns Credentials the signing client can use.
+ */
 const assumedCredentials = (credentials: SignerCredentials): AwsCredentialIdentity => {
   const identity: AwsCredentialIdentity = {
     accessKeyId: credentials.accessKeyId,
@@ -205,6 +218,12 @@ const assumedCredentials = (credentials: SignerCredentials): AwsCredentialIdenti
   };
 };
 
+/**
+ * Builds the client that signs every URL, or the STS client used to assume the signer role.
+ *
+ * @param options Signer role and client settings.
+ * @returns Signing state for later `issue()` calls.
+ */
 const signingFrom = (options: PresignedPutIssuerOptions): ClientSigning | RoleSigning => {
   if (options.signerRoleArn === undefined) {
     return {
@@ -224,6 +243,15 @@ const signingFrom = (options: PresignedPutIssuerOptions): ClientSigning | RoleSi
   };
 };
 
+/**
+ * Builds `getSignedUrl` options for one PUT.
+ *
+ * When `contentType` is set, `signableHeaders` keeps `content-type` in the signature.
+ *
+ * @param contentType Locked `Content-Type`, or omitted to leave it unsigned.
+ * @param expiresIn URL lifetime in seconds.
+ * @returns Presign options for this PUT.
+ */
 const presignArguments = (
   contentType: string | undefined,
   expiresIn: number,
@@ -239,6 +267,13 @@ const presignArguments = (
   };
 };
 
+/**
+ * Collects the headers the client must send with the PUT.
+ *
+ * @param input Signed header values from `issue()`.
+ * @param metadata Normalized user metadata.
+ * @returns Headers for the values that were locked into the signature.
+ */
 const putHeaders = (
   input: IssuePutInput,
   metadata: Readonly<Record<string, string>>,

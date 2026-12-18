@@ -39,6 +39,13 @@ export const assumeSignerRole = async (
   return requiredCredentials(output.Credentials);
 };
 
+/**
+ * Requires the AssumeRole credential fields the S3 signer needs.
+ *
+ * @param credentials AssumeRole credentials, if the service returned them.
+ * @returns Access key, secret, session token, and optional expiration.
+ * @throws PresignedPutIssuerCredentialError Credentials or a required field are missing.
+ */
 const requiredCredentials = (credentials: Credentials | undefined): SignerCredentials => {
   if (credentials === undefined) {
     throw new PresignedPutIssuerCredentialError('AssumeRole did not return credentials');
@@ -61,6 +68,14 @@ const requiredCredentials = (credentials: Credentials | undefined): SignerCreden
   };
 };
 
+/**
+ * Requires one non-empty AssumeRole credential field.
+ *
+ * @param value Field value from AssumeRole.
+ * @param field Field name used in the error. The secret value is not included.
+ * @returns The non-empty field value.
+ * @throws PresignedPutIssuerCredentialError The field is missing or empty.
+ */
 const requiredField = (value: string | undefined, field: string): string => {
   if (value !== undefined && value !== '') {
     return value;
