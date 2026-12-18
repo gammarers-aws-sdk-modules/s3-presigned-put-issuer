@@ -12,7 +12,7 @@ const project = new ProjenTypeScriptProject({
     '@smithy/node-http-handler@^4.14.2',
   ],
   devDeps: [
-    '@gammarers/projen-projects@^0.8.2',
+    '@gammarers/projen-projects@^0.9.1',
     'aws-sdk-client-mock@^4.1.0',
     'aws-sdk-client-mock-jest@^4.1.0',
   ],
