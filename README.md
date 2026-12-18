@@ -10,19 +10,19 @@ Issues an S3 presigned PUT URL with optional signer-role credentials, and keeps 
 ## Features
 
 - Sign with the credentials on `s3ClientConfig`, or with a role assumed for each URL.
-- Lock `Content-Type`, `Content-Disposition`, and user metadata into the signature, and return the headers the client must send.
+- Lock `Content-Type`, `Content-Length`, `Content-Disposition`, `If-None-Match`, and user metadata into the signature, and return the headers the client must send.
 - Leave `x-amz-checksum-crc32` and `x-amz-sdk-checksum-algorithm` out of the URL.
 - Set `expiresAt` to the earlier of the URL lifetime and the signing credentials' expiration.
 
 ## How it works
 
-`issue()` checks `expiresInSeconds` and the metadata, then signs one `PutObject`. `method` is `PUT`. `X-Amz-Expires` stays `expiresInSeconds`.
+`issue()` checks `expiresInSeconds`, `contentLength`, and the metadata, then signs one `PutObject`. `method` is `PUT`. `X-Amz-Expires` stays `expiresInSeconds`.
 
 Without `signerRoleArn`, the instance keeps one S3 client and uses it for every URL. `requestChecksumCalculation` is set to `WHEN_REQUIRED` after `s3ClientConfig`, so the caller cannot turn the empty-payload checksum back on.
 
 With `signerRoleArn`, the instance keeps one STS client built from `stsClientConfig`. Each `issue()` calls `AssumeRole`. `DurationSeconds` is `max(900, expiresInSeconds)`. `RoleSessionName` is `{prefix}-{uuid}` and the default prefix is `presigned-put`. A new S3 client signs with only those temporary credentials. Region and the request handler still come from `s3ClientConfig`. Credentials on `s3ClientConfig` are not used for signing.
 
-When `contentType` is set, it stays in the signature. `Content-Disposition` is a signed header. Metadata is signed as `x-amz-meta-*` query parameters, with lowercase keys, and the same pairs are returned in `headers`. When `contentType` is omitted, `content-type` is not signed, so the client must not send one.
+When `contentType` is set, it stays in the signature. When `contentLength` is set, `Content-Length` is a signed header and the same value is returned in `headers`. When `preventOverwrite` is true, `If-None-Match: *` is a signed header and the same value is returned in `headers`. `Content-Disposition` is a signed header. Metadata is signed as `x-amz-meta-*` query parameters, with lowercase keys, and the same pairs are returned in `headers`. When `contentType` is omitted, `content-type` is not signed, so the client must not send one. When `contentLength` is omitted, `content-length` is not signed. When `preventOverwrite` is omitted or false, `if-none-match` is not signed.
 
 ## Installation
 
@@ -70,18 +70,23 @@ const issued = await issuer.issue({
   key: 'folder/file.txt',
   expiresInSeconds: 900,
   contentType: file.type,
+  contentLength: file.size,
   contentDisposition: 'attachment; filename="a.txt"',
+  preventOverwrite: true,
   metadata: { file: 'ok' },
 });
 
+const headers = { ...issued.headers };
+delete headers['Content-Length'];
+
 await fetch(issued.url, {
   method: issued.method,
-  headers: issued.headers,
+  headers,
   body: file,
 });
 ```
 
-`issued.headers` then contains `Content-Type`, `Content-Disposition`, and `x-amz-meta-file`. The bucket CORS rule must allow `PUT` from the page origin and must allow the request headers `Content-Type`, `Content-Disposition`, and `x-amz-meta-*`. Send those headers with the same values that were signed.
+`issued.headers` then contains `Content-Type`, `Content-Length`, `Content-Disposition`, `If-None-Match`, and `x-amz-meta-file`. The bucket CORS rule must allow `PUT` from the page origin and must allow the request headers `Content-Type`, `Content-Disposition`, `If-None-Match`, and `x-amz-meta-*`. Send those headers with the same values that were signed. `fetch` sets `Content-Length` from `file.size`, so the browser example omits that header. A Node client must send the returned `Content-Length`. An existing key then fails with `412`.
 
 ### Signer role
 
@@ -114,6 +119,8 @@ The SDK default credential chain in `stsClientConfig` calls `AssumeRole`. Signin
 | `expiresInSeconds` | `number` | yes | URL lifetime in seconds. An integer from `1` through `maxSessionSeconds`. |
 | `contentDisposition` | `string` | no | Signed `Content-Disposition`. The client must send the same value. |
 | `contentType` | `string` | no | Signed `Content-Type`. The client must send the same value. |
+| `contentLength` | `number` | no | Signed `Content-Length`. A non-negative safe integer. The client must send a body of that size. |
+| `preventOverwrite` | `boolean` | no | When true, signs `If-None-Match: *`. The client must send the same header. An existing key fails with `412`. |
 | `metadata` | `Record<string, string>` | no | User metadata without the `x-amz-meta-` prefix. Keys match `^[A-Za-z0-9][A-Za-z0-9_.-]*$`. Values are printable ASCII. Keys are stored in lowercase. Two keys that differ only by case are rejected. |
 
 ### `IssuedPut`
@@ -122,7 +129,7 @@ The SDK default credential chain in `stsClientConfig` calls `AssumeRole`. Signin
 | --- | --- | --- |
 | `url` | `string` | Presigned PUT URL. |
 | `method` | `'PUT'` | HTTP method. |
-| `headers` | `Record<string, string>` | Headers the client must send. Includes `Content-Type`, `Content-Disposition`, and `x-amz-meta-*` only when those values were signed. |
+| `headers` | `Record<string, string>` | Headers the client must send. Includes `Content-Type`, `Content-Length`, `Content-Disposition`, `If-None-Match`, and `x-amz-meta-*` only when those values were signed. |
 | `expiresAt` | `Date` | The earlier of the URL lifetime and the signing credentials' expiration. |
 
 ## Requirements
@@ -139,6 +146,10 @@ The SDK default credential chain in `stsClientConfig` calls `AssumeRole`. Signin
 ### Role-chain session
 
 The default `maxSessionSeconds` is 3600 because a role chain cannot last longer than one hour. `AssumeRole` asks for `max(900, expiresInSeconds)` seconds, which cannot exceed that cap. `X-Amz-Expires` stays `expiresInSeconds`, and `expiresAt` moves earlier when the temporary credentials expire first. Raise `maxSessionSeconds` only when this caller assumes the signer role directly and the role allows the longer session.
+
+### Conditional write
+
+`preventOverwrite: true` signs `If-None-Match: *`. S3 stores the object only when the key is absent. An existing key returns `412 Precondition Failed`. A conflicting write during the upload returns `409 ConditionalRequestConflict`; retry that upload. Directory buckets and S3 on Outposts do not support this precondition.
 
 ### Signer role permissions
 

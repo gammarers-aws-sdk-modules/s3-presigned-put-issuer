@@ -9,10 +9,12 @@ import {
 } from '@aws-sdk/client-sts';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import type { AwsCredentialIdentity } from '@aws-sdk/types';
+import { NodeHttpHandler } from '@smithy/node-http-handler';
 import {
   assumeSignerRole,
   type SignerCredentials,
 } from './core/assume-role';
+import { assertContentLength } from './core/content-length';
 import { normalizeMetadata } from './core/metadata';
 import {
   assertRoleSessionNamePrefix,
@@ -28,6 +30,13 @@ import {
 // Browsers do not send the empty-payload CRC32 that WHEN_SUPPORTED adds to a presigned PUT.
 const REQUEST_CHECKSUM_WHEN_REQUIRED = 'WHEN_REQUIRED' as const;
 
+// S3 PutObject accepts only '*' for If-None-Match create-if-absent.
+const IF_NONE_MATCH_CREATE = '*';
+
+// Bound AssumeRole and any later SDK HTTP so a hung endpoint cannot stall issue() indefinitely.
+const HTTP_CONNECTION_TIMEOUT_MS = 5_000;
+const HTTP_REQUEST_TIMEOUT_MS = 30_000;
+
 export interface PresignedPutIssuerOptions {
   /**
    * Role that should sign the URL.
@@ -39,7 +48,9 @@ export interface PresignedPutIssuerOptions {
    * The default is 3600 seconds, the role-chain maximum. Raise it when the signer role is assumed directly.
    */
   readonly maxSessionSeconds?: number;
+  /** Client settings for `AssumeRole`, including the caller credentials. Used only when `signerRoleArn` is set. */
   readonly stsClientConfig?: STSClientConfig;
+  /** Region and request handler for the signing client. Its credentials sign the URL only when `signerRoleArn` is omitted. */
   readonly s3ClientConfig?: S3ClientConfig;
   /**
    * Prefix of the STS `RoleSessionName`. The default is `presigned-put`.
@@ -48,7 +59,9 @@ export interface PresignedPutIssuerOptions {
 }
 
 export interface IssuePutInput {
+  /** Bucket name. */
   readonly bucket: string;
+  /** Object key. */
   readonly key: string;
   /** Lifetime of the signed URL, in seconds. Must fit in `maxSessionSeconds`. */
   readonly expiresInSeconds: number;
@@ -56,12 +69,18 @@ export interface IssuePutInput {
   readonly contentDisposition?: string;
   /** Locked into the signature. The client must send the same value. */
   readonly contentType?: string;
+  /** Object size in bytes. Locked into the signature as `Content-Length`. A non-negative safe integer. */
+  readonly contentLength?: number;
+  /** When true, signs `If-None-Match: *`. An existing key then fails with 412. */
+  readonly preventOverwrite?: boolean;
   /** `x-amz-meta-*` values. Printable ASCII only. */
   readonly metadata?: Record<string, string>;
 }
 
 export interface IssuedPut {
+  /** Presigned PUT URL. */
   readonly url: string;
+  /** HTTP method. */
   readonly method: 'PUT';
   /** Headers the client must send with the PUT. */
   readonly headers: Record<string, string>;
@@ -115,6 +134,7 @@ export class S3PresignedPutIssuer {
    * @param input Object location, lifetime, and headers to lock into the signature.
    * @returns The URL, the headers the client must send, and when the URL stops being usable.
    * @throws PresignedPutIssuerSessionDurationError `expiresInSeconds` is outside the session limits.
+   * @throws PresignedPutIssuerContentLengthError `contentLength` is not a non-negative safe integer.
    * @throws PresignedPutIssuerMetadataKeyError A metadata key cannot be stored.
    * @throws PresignedPutIssuerMetadataValueError A metadata value is not printable ASCII.
    * @throws PresignedPutIssuerCredentialError AssumeRole did not return usable credentials.
@@ -124,6 +144,9 @@ export class S3PresignedPutIssuer {
       expiresInSeconds: input.expiresInSeconds,
       maxSessionSeconds: this.maxSessionSeconds,
     });
+    if (input.contentLength !== undefined) {
+      assertContentLength(input.contentLength);
+    }
     const metadata = normalizeMetadata(input.metadata ?? {});
     const signer = await this.signerFor(durationSeconds);
     const url = await getSignedUrl(signer, new PutObjectCommand({
@@ -131,6 +154,8 @@ export class S3PresignedPutIssuer {
       Key: input.key,
       ContentType: input.contentType,
       ContentDisposition: input.contentDisposition,
+      ContentLength: input.contentLength,
+      IfNoneMatch: input.preventOverwrite === true ? IF_NONE_MATCH_CREATE : undefined,
       Metadata: Object.keys(metadata).length === 0 ? undefined : metadata,
     }), presignArguments(input.contentType, input.expiresInSeconds));
 
@@ -157,6 +182,7 @@ export class S3PresignedPutIssuer {
       ...this.signing.s3ClientConfig,
       credentials: assumedCredentials(credentials),
       requestChecksumCalculation: REQUEST_CHECKSUM_WHEN_REQUIRED,
+      requestHandler: timedRequestHandler(this.signing.s3ClientConfig?.requestHandler),
     });
   }
 
@@ -173,7 +199,14 @@ export class S3PresignedPutIssuer {
   }
 }
 
-// AwsCredentialIdentity.expiration is optional. A missing AssumeRole date must be omitted, not set to undefined.
+/**
+ * Copies AssumeRole credentials into the S3 client identity.
+ *
+ * `AwsCredentialIdentity.expiration` is optional. A missing AssumeRole date must be omitted, not set to undefined.
+ *
+ * @param credentials Temporary credentials from AssumeRole.
+ * @returns Credentials the signing client can use.
+ */
 const assumedCredentials = (credentials: SignerCredentials): AwsCredentialIdentity => {
   const identity: AwsCredentialIdentity = {
     accessKeyId: credentials.accessKeyId,
@@ -191,6 +224,31 @@ const assumedCredentials = (credentials: SignerCredentials): AwsCredentialIdenti
   };
 };
 
+/**
+ * Uses the caller request handler when one was provided.
+ *
+ * @param requestHandler Handler from `s3ClientConfig` or `stsClientConfig`.
+ * @returns The caller handler, or a Node handler with connection and request timeouts.
+ */
+const timedRequestHandler = (
+  requestHandler: S3ClientConfig['requestHandler'],
+): NonNullable<S3ClientConfig['requestHandler']> => {
+  if (requestHandler !== undefined) {
+    return requestHandler;
+  }
+
+  return new NodeHttpHandler({
+    connectionTimeout: HTTP_CONNECTION_TIMEOUT_MS,
+    requestTimeout: HTTP_REQUEST_TIMEOUT_MS,
+  });
+};
+
+/**
+ * Builds the client that signs every URL, or the STS client used to assume the signer role.
+ *
+ * @param options Signer role and client settings.
+ * @returns Signing state for later `issue()` calls.
+ */
 const signingFrom = (options: PresignedPutIssuerOptions): ClientSigning | RoleSigning => {
   if (options.signerRoleArn === undefined) {
     return {
@@ -198,6 +256,7 @@ const signingFrom = (options: PresignedPutIssuerOptions): ClientSigning | RoleSi
       client: new S3Client({
         ...options.s3ClientConfig,
         requestChecksumCalculation: REQUEST_CHECKSUM_WHEN_REQUIRED,
+        requestHandler: timedRequestHandler(options.s3ClientConfig?.requestHandler),
       }),
     };
   }
@@ -205,32 +264,45 @@ const signingFrom = (options: PresignedPutIssuerOptions): ClientSigning | RoleSi
   return {
     kind: 'role',
     roleArn: options.signerRoleArn,
-    stsClient: new STSClient(options.stsClientConfig ?? {}),
+    stsClient: new STSClient({
+      ...options.stsClientConfig,
+      requestHandler: timedRequestHandler(options.stsClientConfig?.requestHandler),
+    }),
     s3ClientConfig: options.s3ClientConfig,
   };
 };
 
+/**
+ * Builds `getSignedUrl` options for one PUT.
+ *
+ * When `contentType` is set, `signableHeaders` keeps `content-type` in the signature.
+ *
+ * @param contentType Locked `Content-Type`, or omitted to leave it unsigned.
+ * @param expiresIn URL lifetime in seconds.
+ * @returns Presign options for this PUT.
+ */
 const presignArguments = (
   contentType: string | undefined,
   expiresIn: number,
-): { expiresIn: number; unsignableHeaders?: Set<string> } => {
+): { expiresIn: number; signableHeaders?: Set<string> } => {
   if (contentType === undefined) {
     return { expiresIn };
   }
 
+  // S3RequestPresigner marks content-type unsignable. signableHeaders overrides that so the locked value stays in the signature.
   return {
     expiresIn,
-    unsignableHeaders: signedContentTypeHeaders(),
+    signableHeaders: new Set(['content-type']),
   };
 };
 
-const signedContentTypeHeaders = (): Set<string> => {
-  const unsignableHeaders = new Set<string>();
-  // S3RequestPresigner adds content-type to this set, which drops it from the signature.
-  unsignableHeaders.add = () => unsignableHeaders;
-  return unsignableHeaders;
-};
-
+/**
+ * Collects the headers the client must send with the PUT.
+ *
+ * @param input Signed header values from `issue()`.
+ * @param metadata Normalized user metadata.
+ * @returns Headers for the values that were locked into the signature.
+ */
 const putHeaders = (
   input: IssuePutInput,
   metadata: Readonly<Record<string, string>>,
@@ -241,8 +313,16 @@ const putHeaders = (
     headers['Content-Type'] = input.contentType;
   }
 
+  if (input.contentLength !== undefined) {
+    headers['Content-Length'] = String(input.contentLength);
+  }
+
   if (input.contentDisposition !== undefined) {
     headers['Content-Disposition'] = input.contentDisposition;
+  }
+
+  if (input.preventOverwrite === true) {
+    headers['If-None-Match'] = IF_NONE_MATCH_CREATE;
   }
 
   for (const [key, value] of Object.entries(metadata)) {

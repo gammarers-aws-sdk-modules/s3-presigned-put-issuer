@@ -1,4 +1,5 @@
 export {
+  PresignedPutIssuerContentLengthError,
   PresignedPutIssuerCredentialError,
   PresignedPutIssuerError,
   PresignedPutIssuerMetadataKeyError,

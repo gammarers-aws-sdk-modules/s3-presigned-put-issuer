@@ -1,6 +1,8 @@
 import { S3Client } from '@aws-sdk/client-s3';
+import { NodeHttpHandler } from '@smithy/node-http-handler';
 import {
   S3PresignedPutIssuer,
+  PresignedPutIssuerContentLengthError,
   PresignedPutIssuerMetadataValueError,
   PresignedPutIssuerSessionDurationError,
 } from '../src';
@@ -73,6 +75,82 @@ describe('S3PresignedPutIssuer', () => {
     expect(issued.headers).toEqual({});
     expect(signedHeaderNames(issued.url)).not.toContain('content-type');
     expect(signedHeaderNames(issued.url)).not.toContain('content-disposition');
+    expect(signedHeaderNames(issued.url)).not.toContain('content-length');
+    expect(signedHeaderNames(issued.url)).not.toContain('if-none-match');
+  });
+
+  test('signs If-None-Match when overwrite is prevented', async () => {
+    const issuer = new S3PresignedPutIssuer({ s3ClientConfig: signerConfig });
+    const issued = await issuer.issue({
+      bucket: 'example-bucket',
+      key: 'file.txt',
+      expiresInSeconds: 100,
+      preventOverwrite: true,
+    });
+
+    expect(signedHeaderNames(issued.url)).toContain('if-none-match');
+    expect(issued.headers).toEqual({
+      'If-None-Match': '*',
+    });
+  });
+
+  test('omits If-None-Match when preventOverwrite is false', async () => {
+    const issuer = new S3PresignedPutIssuer({ s3ClientConfig: signerConfig });
+    const issued = await issuer.issue({
+      bucket: 'example-bucket',
+      key: 'file.txt',
+      expiresInSeconds: 100,
+      preventOverwrite: false,
+    });
+
+    expect(issued.headers).toEqual({});
+    expect(signedHeaderNames(issued.url)).not.toContain('if-none-match');
+  });
+
+  test('signs Content-Length and returns the same value', async () => {
+    const issuer = new S3PresignedPutIssuer({ s3ClientConfig: signerConfig });
+    const issued = await issuer.issue({
+      bucket: 'example-bucket',
+      key: 'file.txt',
+      expiresInSeconds: 100,
+      contentLength: 12,
+    });
+
+    expect(signedHeaderNames(issued.url)).toContain('content-length');
+    expect(issued.headers).toEqual({
+      'Content-Length': '12',
+    });
+  });
+
+  test('signs a zero Content-Length', async () => {
+    const issuer = new S3PresignedPutIssuer({ s3ClientConfig: signerConfig });
+    const issued = await issuer.issue({
+      bucket: 'example-bucket',
+      key: 'file.txt',
+      expiresInSeconds: 100,
+      contentLength: 0,
+    });
+
+    expect(signedHeaderNames(issued.url)).toContain('content-length');
+    expect(issued.headers).toEqual({
+      'Content-Length': '0',
+    });
+  });
+
+  test('keeps a caller request handler', async () => {
+    const requestHandler = new NodeHttpHandler();
+    const issuer = new S3PresignedPutIssuer({
+      s3ClientConfig: {
+        ...signerConfig,
+        requestHandler,
+      },
+    });
+    const configured: unknown = signerClient(issuer).config.requestHandler;
+    const resolved = typeof configured === 'function'
+      ? await (configured as () => Promise<unknown>)()
+      : configured;
+
+    expect(resolved).toBe(requestHandler);
   });
 
   test('keeps request checksum calculation at WHEN_REQUIRED', async () => {
@@ -165,6 +243,17 @@ describe('S3PresignedPutIssuer', () => {
       key: 'file.txt',
       expiresInSeconds: 901,
     })).rejects.toBeInstanceOf(PresignedPutIssuerSessionDurationError);
+  });
+
+  test('rejects a contentLength that is not a non-negative safe integer', async () => {
+    const issuer = new S3PresignedPutIssuer({ s3ClientConfig: signerConfig });
+
+    await expect(issuer.issue({
+      bucket: 'example-bucket',
+      key: 'file.txt',
+      expiresInSeconds: 100,
+      contentLength: -1,
+    })).rejects.toBeInstanceOf(PresignedPutIssuerContentLengthError);
   });
 
   test('rejects a metadata value that is not printable ASCII', async () => {

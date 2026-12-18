@@ -353,7 +353,8 @@
             "typescript",
             "@aws-sdk/client-s3",
             "@aws-sdk/client-sts",
-            "@aws-sdk/s3-request-presigner"
+            "@aws-sdk/s3-request-presigner",
+            "@smithy/node-http-handler"
           ]
         },
         {
